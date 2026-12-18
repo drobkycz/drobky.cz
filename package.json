@@ -13,7 +13,8 @@
     "fetch:instagram": "node scripts/fetch-instagram.mjs"
   },
   "dependencies": {
-    "astro": "latest"
+    "astro": "latest",
+    "sharp": "^0.34.5"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.20",

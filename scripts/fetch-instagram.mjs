@@ -1,4 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import sharp from 'sharp';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,32 +12,20 @@ const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
 const userId = process.env.INSTAGRAM_USER_ID;
 const apiVersion = process.env.INSTAGRAM_GRAPH_VERSION || 'v24.0';
 
-const defaultPayload = {
-  updatedAt: new Date().toISOString(),
-  items: []
-};
+const directory = path.resolve(__dirname, '../public/instagram');
 
-const readExisting = async () => {
-  try {
-    const file = await readFile(outputPath, 'utf-8');
-    return JSON.parse(file);
-  } catch {
-    return defaultPayload;
-  }
-};
+if (!token) throw new Error('Missing INSTAGRAM_ACCESS_TOKEN');
 
-const writePayload = async (payload) => {
-  await writeFile(outputPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
-};
-
-if (!token) {
-  const existing = await readExisting();
-  await writePayload({
-    ...existing,
-    updatedAt: new Date().toISOString()
-  });
-  console.log('Instagram fetch skipped: missing INSTAGRAM_ACCESS_TOKEN');
-  process.exit(0);
+async function cacheImage(item) {
+  const url = item.thumbnail_url || (item.media_type !== 'VIDEO' && item.media_url);
+  if (!url) throw new Error('Missing preview for ' + item.id);
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error('Instagram image HTTP ' + response.status);
+  const data = await sharp(Buffer.from(await response.arrayBuffer()))
+    .rotate().resize({ width: 1080, withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+  const name = createHash('sha256').update(data).digest('hex') + '.webp';
+  await writeFile(path.join(directory, name), data);
+  return '/instagram/' + name;
 }
 
 const fields = ['id', 'caption', 'media_type', 'media_url', 'thumbnail_url', 'permalink', 'timestamp'].join(',');
@@ -46,9 +36,9 @@ const urls = [
 ];
 
 try {
-  const existing = await readExisting();
+
   let json = null;
-  let lastError = '';
+  const errors = [];
 
   for (const url of urls) {
     const response = await fetch(url);
@@ -60,43 +50,39 @@ try {
       break;
     }
 
-    lastError = parsed?.error?.message ?? `Instagram API failed with status ${response.status}`;
+    errors.push(new URL(url).hostname + " HTTP " + response.status + " code " + parsed?.error?.code);
   }
 
   if (!json) {
-    throw new Error(lastError || 'Instagram API request failed');
+    throw new Error(errors.join(', '));
   }
 
-  const items = (json.data ?? []).slice(0, 12).map((item) => ({
-    id: item.id,
-    caption: item.caption ?? '',
-    image: item.thumbnail_url ?? item.media_url,
-    url: item.permalink ?? '',
-    mediaType: item.media_type ?? '',
-    timestamp: item.timestamp ?? ''
-  }));
-
-  if (items.length === 0 && Array.isArray(existing.items) && existing.items.length > 0) {
-    await writePayload({
-      ...existing,
-      updatedAt: new Date().toISOString()
+  if (!json.data?.length) throw new Error('Empty Instagram feed');
+  await mkdir(directory, { recursive: true });
+  const items = [];
+  for (const item of json.data.slice(0, 12)) {
+    items.push({
+      id: item.id,
+      caption: item.caption ?? '',
+      image: await cacheImage(item),
+      url: item.permalink ?? '',
+      mediaType: item.media_type ?? '',
+      timestamp: item.timestamp ?? ''
     });
-    console.log('Instagram API returned 0 items, keeping previous cache.');
-    process.exit(0);
   }
 
-  await writePayload({
-    updatedAt: new Date().toISOString(),
-    items
-  });
-
-  console.log(`Instagram cache updated: ${items.length} items`);
+  const existing = JSON.parse(await readFile(outputPath, 'utf8'));
+  if (JSON.stringify(existing.items) !== JSON.stringify(items)) {
+    const payload = { updatedAt: new Date().toISOString(), items };
+    await writeFile(outputPath, JSON.stringify(payload, null, 2) + '\n');
+  }
+  for (const name of await readdir(directory)) {
+    if (/^[a-f0-9]{64}\.webp$/.test(name) && !items.some(i => i.image === '/instagram/' + name)) {
+      await unlink(path.join(directory, name));
+    }
+  }
+  console.log('Instagram cache ready:', items.length);
 } catch (error) {
-  const existing = await readExisting();
-  await writePayload({
-    ...existing,
-    updatedAt: new Date().toISOString()
-  });
-  console.error('Instagram fetch failed, keeping previous cache.', error instanceof Error ? error.message : error);
-  process.exit(0);
+  console.error('Instagram sync failed:', error.message.replaceAll(token, '[redacted]'));
+  process.exitCode = 1;
 }

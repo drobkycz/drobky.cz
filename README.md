@@ -39,7 +39,7 @@ Lokální refresh:
 INSTAGRAM_ACCESS_TOKEN=... npm run fetch:instagram
 ```
 
-Pokud proměnné chybí, skript nespadne a zachová existující cache.
+Při chybě API, chybějícím tokenu nebo selhání stažení skript skončí chybou. Web používá poslední uložené fotky z `public/instagram/`.
 `INSTAGRAM_USER_ID` je volitelný (když chybí, používá se endpoint `/me/media`).
 
 ### GitHub Actions cron
