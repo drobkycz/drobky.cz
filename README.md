@@ -50,6 +50,15 @@ Nastav v repozitáři secrets:
 
 - `INSTAGRAM_ACCESS_TOKEN`
 - `INSTAGRAM_USER_ID` (volitelné)
+- `INSTAGRAM_STATE_KEY` (32 náhodných bajtů v hexadecimálním zápisu)
+
+Použij dlouhodobý token pro Instagram Login s oprávněním `instagram_business_basic`.
+Po prvním úspěšném načtení dat workflow obnoví token při prvním běhu po 25 hodinách
+a potom každých 30 dní. Aktivní token a termín další obnovy ukládá do
+`.github/instagram.enc` pomocí AES-256-GCM. Původní secret zůstává stejný.
+Při ruční změně tokenu nebo klíče začíná nový cyklus. Při výměně klíče proto
+nastav i nový platný token. Po změně spusť Refresh Instagram Cache ručně.
+Pokud obnova selže, další běh ji zopakuje.
 
 ## Admin (Decap CMS)
 

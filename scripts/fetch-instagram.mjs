@@ -1,3 +1,4 @@
+import { resolveToken } from './instagram-token.mjs';
 import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, readdir, unlink } from 'node:fs/promises';
@@ -8,7 +9,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const outputPath = path.resolve(__dirname, '../src/data/instagram.json');
 
-const token = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+const seed = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+const session = process.env.GITHUB_ACTIONS
+  ? await resolveToken(seed, process.env.INSTAGRAM_STATE_KEY, path.resolve(__dirname, '../.github/instagram.enc'))
+  : { token: seed };
+const { token } = session;
+if (session.refreshFailed) process.exitCode = 1;
 const userId = process.env.INSTAGRAM_USER_ID;
 const apiVersion = process.env.INSTAGRAM_GRAPH_VERSION || 'v24.0';
 
@@ -31,12 +37,11 @@ async function cacheImage(item) {
 const fields = ['id', 'caption', 'media_type', 'media_url', 'thumbnail_url', 'permalink', 'timestamp'].join(',');
 const endpoint = userId ? `${userId}/media` : 'me/media';
 const urls = [
-  `https://graph.instagram.com/${endpoint}?fields=${fields}&limit=12&access_token=${token}`,
-  `https://graph.facebook.com/${apiVersion}/${endpoint}?fields=${fields}&limit=12&access_token=${token}`
+  `https://graph.instagram.com/${endpoint}?fields=${fields}&limit=12&access_token=${encodeURIComponent(token)}`,
+  `https://graph.facebook.com/${apiVersion}/${endpoint}?fields=${fields}&limit=12&access_token=${encodeURIComponent(token)}`
 ];
 
 try {
-
   let json = null;
   const errors = [];
 
@@ -58,6 +63,13 @@ try {
   }
 
   if (!json.data?.length) throw new Error('Empty Instagram feed');
+  if (session.initialize && json && errors.length === 0) {
+    await session.initialize();
+    console.log('Instagram refresh scheduled in 25 hours');
+  } else if (session.initialize) {
+    console.error('Automatic refresh requires Instagram Login');
+    process.exitCode = 1;
+  }
   await mkdir(directory, { recursive: true });
   const items = [];
   for (const item of json.data.slice(0, 12)) {
